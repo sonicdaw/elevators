@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Elebeater 人パターン 500</title>
+<style>
+  :root { --line: #d8dde3; --ink: #1c2530; --sub: #66727f; --pick: #d6336c; --pick-bg: #fff0f5; --bar: #f6f7f9; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 system-ui, "Yu Gothic UI", "Hiragino Sans", sans-serif; color: var(--ink); background: #fff; }
+  header { position: sticky; top: 0; z-index: 5; background: var(--bar); border-bottom: 1px solid var(--line); padding: 10px 16px; }
+  h1 { font-size: 16px; margin: 0 0 8px; }
+  h1 small { font-weight: normal; color: var(--sub); margin-left: 8px; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-top: 6px; }
+  button, select { font: inherit; color: inherit; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  button[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+  button:focus-visible, select:focus-visible, figure:focus-visible { outline: 2px solid #1c7ed6; outline-offset: 1px; }
+  #picked { flex: 1 1 220px; min-width: 0; font: 13px/1.4 ui-monospace, Consolas, monospace; background: #fff; border: 1px solid var(--line);
+            border-radius: 6px; padding: 5px 8px; min-height: 30px; max-height: 64px; overflow: auto; word-break: break-all; }
+  #picked:empty::before { content: "クリックで選択。ここに番号が並びます"; color: var(--sub); font-family: inherit; }
+  #count { color: var(--pick); font-weight: 600; white-space: nowrap; }
+  main { padding: 12px 16px 40px; }
+  h2 { font-size: 14px; margin: 18px 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+  h2 small { font-weight: normal; color: var(--sub); margin-left: 6px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(96px * var(--zoom, 1) + 10px), 1fr)); gap: 8px; }
+  figure { margin: 0; padding: 4px; border: 2px solid var(--line); border-radius: 8px; cursor: pointer; text-align: center; background: #fff; }
+  figure:hover { border-color: #9aa5b1; }
+  figure.on { border-color: var(--pick); background: var(--pick-bg); }
+  figure img { display: block; margin: 0 auto; width: calc(96px * var(--zoom, 1)); height: calc(112px * var(--zoom, 1)); mix-blend-mode: multiply; }
+  figcaption { font-size: 11px; line-height: 1.35; color: var(--sub); overflow-wrap: anywhere; }
+  figcaption b { display: block; color: var(--ink); font-weight: 600; }
+  .empty { color: var(--sub); padding: 24px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>人パターン 500<small>GIF左上の番号で指定。クリックで選択／解除</small></h1>
+  <div class="row" id="kinds"></div>
+  <div class="row">
+    <select id="gait" aria-label="歩き方で絞り込み"></select>
+    <button id="only" aria-pressed="false">選択のみ表示</button>
+    <button id="zoom" aria-pressed="false">拡大</button>
+  </div>
+  <div class="row">
+    <span id="count">0 個選択</span>
+    <div id="picked" aria-live="polite"></div>
+    <button id="copy">番号をコピー</button>
+    <button id="clear">クリア</button>
+  </div>
+</header>
+<main id="list"></main>
+
+<script src="patterns.js"></script>
+<script>
+(function () {
+  var patterns = window.PEOPLE_PATTERNS || [];
+  var KEY = 'elebeater_people_picked';
+  var picked = new Set();
+  try { JSON.parse(localStorage.getItem(KEY) || '[]').forEach(function (n) { picked.add(n); }); } catch (e) {}
+  var filter = { kind: '', gait: '', only: false };
+
+  var list = document.getElementById('list');
+  var kinds = [['', 'すべて']].concat(unique(patterns.map(function (p) { return p.kind + '|' + p.kind_ja; })).map(function (s) { return s.split('|'); }));
+  var kind_buttons = kinds.map(function (k) {
+    var b = document.createElement('button');
+    b.textContent = k[1] + (k[0] ? ' ' + patterns.filter(function (p) { return p.kind == k[0]; }).length : ' ' + patterns.length);
+    b.onclick = function () { filter.kind = k[0]; render(); };
+    b.dataset.kind = k[0];
+    document.getElementById('kinds').appendChild(b);
+    return b;
+  });
+  var gait = document.getElementById('gait');
+  [['', '歩き方: すべて']].concat(unique(patterns.map(function (p) { return p.gait + '|' + p.gait_ja; })).map(function (s) { return s.split('|'); }))
+    .forEach(function (g) { gait.add(new Option(g[1], g[0])); });
+  gait.onchange = function () { filter.gait = gait.value; render(); };
+  var only = document.getElementById('only');
+  only.onclick = function () { filter.only = !filter.only; render(); };
+  var zoom = document.getElementById('zoom');
+  zoom.onclick = function () {
+    var on = zoom.getAttribute('aria-pressed') != 'true';
+    zoom.setAttribute('aria-pressed', on);
+    document.documentElement.style.setProperty('--zoom', on ? 2 : 1);
+  };
+  document.getElementById('clear').onclick = function () {
+    if (picked.size && !confirm('選択をすべて解除しますか？')) return;
+    picked.clear(); save(); render();
+  };
+  document.getElementById('copy').onclick = function () {
+    var text = numbers().join(', ');
+    var done = function () { var b = document.getElementById('copy'); b.textContent = 'コピーしました'; setTimeout(function () { b.textContent = '番号をコピー'; }, 1200); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { fallback(text); done(); });
+    else { fallback(text); done(); }
+  };
+
+  function unique(a) { return a.filter(function (v, i) { return a.indexOf(v) == i; }); }
+  function numbers() { return Array.from(picked).sort(function (a, b) { return a - b; }); }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(numbers())); } catch (e) {} }
+  function fallback(text) {
+    var t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select();
+    try { document.execCommand('copy'); } catch (e) {} t.remove();
+  }
+  function status() {
+    document.getElementById('count').textContent = picked.size + ' 個選択';
+    document.getElementById('picked').textContent = numbers().join(', ');
+  }
+  function toggle(p, fig) {
+    if (picked.has(p.id)) picked.delete(p.id); else picked.add(p.id);
+    fig.classList.toggle('on', picked.has(p.id));
+    fig.setAttribute('aria-pressed', picked.has(p.id));
+    save(); status();
+  }
+
+  function render() {
+    kind_buttons.forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.kind == filter.kind); });
+    only.setAttribute('aria-pressed', filter.only);
+    list.textContent = '';
+    var shown = patterns.filter(function (p) {
+      return (!filter.kind || p.kind == filter.kind) && (!filter.gait || p.gait == filter.gait) && (!filter.only || picked.has(p.id));
+    });
+    if (!shown.length) { var e = document.createElement('p'); e.className = 'empty'; e.textContent = '該当するパターンがありません。'; list.appendChild(e); }
+    var grid = null, group = '';
+    shown.forEach(function (p) {
+      var name = p.kind_ja + ' ／ ' + p.gait_ja;
+      if (name != group) {
+        group = name;
+        var h = document.createElement('h2'); h.textContent = name;
+        var n = document.createElement('small');
+        var ids = shown.filter(function (q) { return q.kind == p.kind && q.gait == p.gait; });
+        n.textContent = '#' + ids[0].id + '–' + ids[ids.length - 1].id;
+        h.appendChild(n); list.appendChild(h);
+        grid = document.createElement('div'); grid.className = 'grid'; list.appendChild(grid);
+      }
+      var fig = document.createElement('figure');
+      fig.tabIndex = 0; fig.setAttribute('role', 'button'); fig.setAttribute('aria-pressed', picked.has(p.id));
+      if (picked.has(p.id)) fig.className = 'on';
+      fig.title = '#' + p.id + ' ' + name + (p.tags.length ? '（' + p.tags.join('・') + '）' : '') + '  速さ ' + p.style.pace + '倍';
+      var img = document.createElement('img');
+      img.loading = 'lazy'; img.width = 96; img.height = 112;
+      img.src = 'gif/' + ('00' + p.id).slice(-3) + '.gif'; img.alt = '#' + p.id + ' ' + name;
+      var cap = document.createElement('figcaption');
+      var b = document.createElement('b'); b.textContent = '#' + p.id;
+      cap.appendChild(b); cap.appendChild(document.createTextNode(p.tags.join('・') || '—'));
+      fig.appendChild(img); fig.appendChild(cap);
+      fig.onclick = function () { toggle(p, fig); };
+      fig.onkeydown = function (ev) { if (ev.key == 'Enter' || ev.key == ' ') { ev.preventDefault(); toggle(p, fig); } };
+      grid.appendChild(fig);
+    });
+    status();
+  }
+  render();
+})();
+</script>
+</body>
+</html>
